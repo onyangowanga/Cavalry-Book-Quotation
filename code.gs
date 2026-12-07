@@ -777,6 +777,14 @@ function validateReminderDate(value) {
   return text;
 }
 
+function validateReminderPaymentLink(value) {
+  const link = String(value || '').trim();
+  if (!/^https:\/\/api\.cavalrypublishers\.co\.ke\/admin\/payment\.html#(?:[a-f0-9]{32}|[a-f0-9]{64})$/.test(link)) {
+    throw new Error('A valid secure invoice payment link is required.');
+  }
+  return link;
+}
+
 function findReceiptByPaymentRequest(ss, invoiceReference, paymentRequestId) {
   if (!paymentRequestId) return null;
   const sheet = ss.getSheetByName('receipts_log');
@@ -1660,11 +1668,14 @@ function doPost(e) {
         return ContentService.createTextOutput(JSON.stringify({ status: 'success' })).setMimeType(ContentService.MimeType.JSON);
       }
       const schedule = history.filter(entry => entry.event === 'SCHEDULE' && entry.invoiceReference === invoice.reference).pop() || {};
+      const dueDate = validateReminderDate(postData.dueDate) || schedule.dueDate
+        || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+      const paymentLink = validateReminderPaymentLink(postData.paymentLink);
       const money = amount => 'Kshs. ' + Number(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const message = `Hello ${invoice.clientName}, a friendly reminder that invoice ${invoice.reference} has an outstanding balance of ${money(invoice.balance)}.\nInvoice total: ${money(invoice.total)}\nPayments received: ${money(invoice.amountPaid)}${schedule.dueDate ? '\nPayment due: ' + schedule.dueDate : ''}${schedule.promisedDate ? '\nAgreed payment date: ' + schedule.promisedDate : ''}\nKindly pay the balance to Till No. 5675635, quoting your invoice reference. If you have already paid, please share the transaction reference for reconciliation. Thank you for your business.`;
+      const message = `*CAVALRY PUBLISHERS - PAYMENT REMINDER*\n\nHello ${invoice.clientName},\n\n*Invoice:* ${invoice.reference}\n*Invoice total:* ${money(invoice.total)}\n*Payments received:* ${money(invoice.amountPaid)}\n*Outstanding balance:* ${money(invoice.balance)}\n*Payment due date:* ${dueDate}${schedule.promisedDate ? '\n*Promised payment date:* ' + schedule.promisedDate : ''}\n\n*Click this link to pay:*\n${paymentLink}\n\nOr pay via M-Pesa Buy Goods to Till No. 5675635. If you have already paid, please share the transaction reference for reconciliation. Thank you.`;
       const requestId = Utilities.getUuid();
       CacheService.getScriptCache().put('reminder-' + requestId, JSON.stringify({ invoiceReference: invoice.reference, message, requestId, authValue }), 1800);
-      return ContentService.createTextOutput(JSON.stringify({ status: 'success', data: invoice, message, requestId })).setMimeType(ContentService.MimeType.JSON);
+      return ContentService.createTextOutput(JSON.stringify({ status: 'success', data: invoice, message, requestId, dueDate })).setMimeType(ContentService.MimeType.JSON);
     }
 
     if (postData.action === 'list_expenses') {

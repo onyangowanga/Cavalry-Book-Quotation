@@ -908,17 +908,37 @@ function renderReminderHistory(reference) {
   }).join('') : '<p>No reminder history yet.</p>';
 }
 
+function buildPaymentReminderMessage(invoice, paymentLink, dueDate) {
+  const money = amount => `Kshs. ${Number(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const promisedDate = invoice.reminderSchedule?.promisedDate;
+  return `*CAVALRY PUBLISHERS - PAYMENT REMINDER*\n\nHello ${invoice.clientName || 'Valued Client'},\n\n*Invoice:* ${invoice.reference}\n*Invoice total:* ${money(invoice.total)}\n*Payments received:* ${money(invoice.amountPaid)}\n*Outstanding balance:* ${money(invoice.balance)}\n*Payment due date:* ${dueDate}${promisedDate ? `\n*Promised payment date:* ${promisedDate}` : ''}\n\n*Click this link to pay:*\n${paymentLink}\n\nOr pay via M-Pesa Buy Goods to Till No. 5675635. If you have already paid, please share the transaction reference for reconciliation. Thank you.`;
+}
+
+function updatePaymentReminderMessagePreview() {
+  if (!activeReminder?.invoice || !activeReminder.paymentLink) return;
+  const dueDateInput = document.getElementById('reminderDueDate');
+  if (!dueDateInput.value) dueDateInput.value = currentFinanceDate();
+  document.getElementById('reminderMessage').value = buildPaymentReminderMessage(
+    activeReminder.invoice,
+    activeReminder.paymentLink,
+    dueDateInput.value
+  );
+}
+
 async function openPaymentReminder(reference) {
   if (!isStaff) return;
   closeDocumentPreview();
   const invoice = reminderInvoices.find(entry => entry.reference === reference);
   if (!invoice) return;
   const schedule = invoice.reminderSchedule || {};
-  activeReminder = { reference, requestId: '', opened: false };
+  activeReminder = { reference, requestId: '', opened: false, invoice: null, paymentLink: '' };
   const active = activeReminder;
   document.getElementById('reminderTitle').textContent = `Reminder ${reference}`;
-  document.getElementById('reminderPhone').value = invoice.clientPhone || '';
-  document.getElementById('reminderDueDate').value = schedule.dueDate || '';
+  const savedCustomer = customersDirectory.find(customer =>
+    String(customer.name || '').trim().toLowerCase() === String(invoice.clientName || '').trim().toLowerCase()
+  );
+  document.getElementById('reminderPhone').value = invoice.clientPhone || (savedCustomer && savedCustomer.phone) || '';
+  document.getElementById('reminderDueDate').value = schedule.dueDate || currentFinanceDate();
   document.getElementById('reminderPromisedDate').value = schedule.promisedDate || '';
   document.getElementById('reminderSnoozeUntil').value = schedule.snoozeUntil || '';
   document.getElementById('reminderMessage').value = '';
@@ -928,14 +948,30 @@ async function openPaymentReminder(reference) {
   renderReminderHistory(reference);
   document.getElementById('reminderModal').style.display = 'flex';
   try {
-    const result = await postApi({ action: 'prepare_reminder', invoiceReference: reference, staffPassword });
+    const paymentLink = await createInvoicePaymentLink(reference);
+    if (activeReminder !== active || !isStaff) return;
+    const result = await postApi({
+      action: 'prepare_reminder',
+      invoiceReference: reference,
+      paymentLink: paymentLink.url,
+      dueDate: document.getElementById('reminderDueDate').value,
+      staffPassword
+    });
     if (activeReminder !== active || !isStaff) return;
     if (result.status !== 'success') throw new Error(result.message || 'Reminder could not be prepared.');
     active.requestId = result.requestId;
+    active.invoice = { ...result.data, reminderSchedule: schedule };
+    active.paymentLink = paymentLink.url;
+    if (result.dueDate) document.getElementById('reminderDueDate').value = result.dueDate;
     document.getElementById('reminderMessage').value = result.message;
     document.getElementById('reminderModalStatus').textContent = `Current balance: ${formatKshs(result.data.balance)}. WhatsApp has not been opened.`;
     document.getElementById('openReminderWhatsAppButton').disabled = false;
-  } catch (error) { if (activeReminder === active) document.getElementById('reminderModalStatus').textContent = error.message; }
+  } catch (error) {
+    if (activeReminder === active) {
+      document.getElementById('reminderModalStatus').textContent = error.message;
+      document.getElementById('openReminderWhatsAppButton').disabled = false;
+    }
+  }
 }
 
 function closePaymentReminder() {
@@ -976,13 +1012,22 @@ async function openReminderWhatsApp() {
   document.getElementById('openReminderWhatsAppButton').disabled = true;
   document.getElementById('confirmReminderSentButton').disabled = true;
   try {
-    const result = await postApi({ action: 'prepare_reminder', invoiceReference: active.reference, staffPassword });
+    const result = await postApi({
+      action: 'prepare_reminder',
+      invoiceReference: active.reference,
+      paymentLink: active.paymentLink,
+      dueDate: document.getElementById('reminderDueDate').value,
+      staffPassword
+    });
     if (activeReminder !== active || !isStaff) { popup.close(); return; }
     if (result.status !== 'success') throw new Error(result.message || 'Could not check the current balance.');
     if (result.message !== document.getElementById('reminderMessage').value) {
       popup.close();
+      active.invoice = { ...result.data, reminderSchedule: active.invoice.reminderSchedule };
+      active.requestId = result.requestId;
+      if (result.dueDate) document.getElementById('reminderDueDate').value = result.dueDate;
       document.getElementById('reminderMessage').value = result.message;
-      status.textContent = 'The balance or reminder dates changed. Review the updated message and open WhatsApp again.';
+      status.textContent = 'The balance or reminder details changed. Review the updated message and open WhatsApp again.';
       document.getElementById('openReminderWhatsAppButton').disabled = false;
       return;
     }
@@ -1019,6 +1064,7 @@ async function confirmReminderSent() {
 document.getElementById('reminderModal').addEventListener('click', event => {
   if (event.target.id === 'reminderModal') closePaymentReminder();
 });
+document.getElementById('reminderDueDate').addEventListener('input', updatePaymentReminderMessagePreview);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closePaymentReminder();
 });
