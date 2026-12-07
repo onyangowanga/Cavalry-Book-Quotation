@@ -345,6 +345,11 @@ h1 { font-weight: 700; font-size: clamp(1.8rem, 3vw, 2.45rem); line-height: 1.04
 .document-share-followup { display: grid; gap: 8px; margin: -4px 0 14px; }
 .document-share-followup[hidden], .document-share-followup [hidden] { display: none !important; }
 .document-share-followup .document-share-fallback { display: block; padding: 13px; text-align: center; text-decoration: none; }
+.reminder-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 10px; margin: 4px 0 16px; }
+.reminder-summary-card { display: grid; gap: 5px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.reminder-summary-card span { color: var(--muted); font-size: .7rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.reminder-summary-card strong { color: var(--ink); font-size: 1rem; overflow-wrap: anywhere; }
+.reminder-summary-card.is-alert strong { color: var(--red); }
 .document-render-surface { position: relative; min-height: 420px; padding: 30px; border: 1px solid var(--line); background: #fff; color: var(--ink); overflow: hidden; }
 .document-render-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding-bottom: 18px; border-bottom: 3px solid var(--red); }
 .document-render-brand { display: flex; align-items: center; color: var(--red); font-family: "Manrope", sans-serif; font-weight: 800; letter-spacing: .08em; }

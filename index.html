@@ -287,9 +287,10 @@
         </div>
       </div>
       <div class="documents-toolbar">
-        <label class="finance-month-field"><span class="field-label">Show</span><select id="reminderFilter" onchange="renderPaymentReminders()"><option value="ready">Ready to remind</option><option value="completed">Completed orders, unpaid</option><option value="overdue">Overdue</option><option value="snoozed">Snoozed</option><option value="all">All outstanding</option></select></label>
+        <label class="finance-month-field"><span class="field-label">Show</span><select id="reminderFilter" onchange="renderPaymentReminders()"><option value="all">All outstanding</option><option value="ready">Ready to remind</option><option value="in-progress">In-progress orders, unpaid</option><option value="completed">Completed orders, unpaid</option><option value="overdue">Overdue</option><option value="snoozed">Snoozed</option></select></label>
         <label class="finance-month-field"><span class="field-label">Search</span><input id="reminderSearch" type="search" autocomplete="off" placeholder="Client or invoice reference" oninput="renderPaymentReminders()"></label>
       </div>
+      <div id="reminderSummary" class="reminder-summary" aria-live="polite"></div>
       <p id="remindersStatus" class="checkout-status" role="status" aria-live="polite"></p>
       <div class="documents-table-wrap"><table class="documents-table">
         <thead><tr><th>Invoice / client</th><th>Order</th><th>Total / paid</th><th>Balance</th><th>Due / promised</th><th>Last reminder</th><th>Actions</th></tr></thead>

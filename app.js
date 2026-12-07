@@ -826,10 +826,12 @@ async function loadPaymentReminders(forceRefresh = false) {
     const result = await readAdminData({ action: 'list_reminders', staffPassword: token }, forceRefresh);
     if (!isStaff || token !== staffPassword) return;
     if (result.status !== 'success') throw new Error(result.message || 'Reminders could not be loaded.');
-    reminderInvoices = result.data || [];
-    reminderHistory = result.history || [];
+    reminderInvoices = Array.isArray(result.data) ? result.data : [];
+    reminderHistory = Array.isArray(result.history) ? result.history : [];
     renderPaymentReminders();
-    status.textContent = `${result.cacheSource === 'postgresql-cache' ? 'VPS cached balances' : 'Balances checked'} ${new Date(result.cacheUpdatedAt || Date.now()).toLocaleTimeString()}. Completed orders appear first.`;
+    status.textContent = reminderInvoices.length
+      ? `${result.cacheSource === 'postgresql-cache' ? 'VPS cached balances' : 'Balances checked'} ${new Date(result.cacheUpdatedAt || Date.now()).toLocaleTimeString()}. Showing ${reminderInvoices.length} invoice${reminderInvoices.length === 1 ? '' : 's'} with outstanding balances.`
+      : 'No invoices have an outstanding balance.';
   } catch (error) {
     status.textContent = error.message || 'Connect to refresh payment reminders.';
   } finally { button.disabled = false; }
@@ -839,22 +841,37 @@ function renderPaymentReminders() {
   const today = currentFinanceDate();
   const filter = document.getElementById('reminderFilter').value;
   const query = document.getElementById('reminderSearch').value.trim().toLowerCase();
+  const isSnoozed = invoice => Boolean(invoice.reminderSchedule?.snoozeUntil && invoice.reminderSchedule.snoozeUntil > today);
+  const dueDate = invoice => invoice.reminderSchedule?.promisedDate || invoice.reminderSchedule?.dueDate || '';
+  const isOverdue = invoice => !isSnoozed(invoice) && Boolean(dueDate(invoice) && dueDate(invoice) < today);
+  const outstanding = reminderInvoices.reduce((total, invoice) => total + Number(invoice.balance || 0), 0);
+  const completed = reminderInvoices.filter(invoice => invoice.orderState === 'COMPLETED');
+  const inProgress = reminderInvoices.filter(invoice => invoice.orderState === 'IN_PROGRESS');
+  const overdue = reminderInvoices.filter(isOverdue);
+  document.getElementById('reminderSummary').innerHTML = [
+    { label: 'Total outstanding', value: formatKshs(outstanding), detail: `${reminderInvoices.length} unpaid invoice${reminderInvoices.length === 1 ? '' : 's'}` },
+    { label: 'Completed / delivered', value: formatKshs(completed.reduce((total, invoice) => total + Number(invoice.balance || 0), 0)), detail: `${completed.length} order${completed.length === 1 ? '' : 's'} awaiting payment` },
+    { label: 'In progress', value: formatKshs(inProgress.reduce((total, invoice) => total + Number(invoice.balance || 0), 0)), detail: `${inProgress.length} order${inProgress.length === 1 ? '' : 's'} with balances` },
+    { label: 'Overdue', value: formatKshs(overdue.reduce((total, invoice) => total + Number(invoice.balance || 0), 0)), detail: `${overdue.length} unpaid invoice${overdue.length === 1 ? '' : 's'}`, alert: overdue.length > 0 }
+  ].map(card => `<div class="reminder-summary-card${card.alert ? ' is-alert' : ''}"><span>${card.label}</span><strong>${card.value}</strong><small>${card.detail}</small></div>`).join('');
   const invoices = reminderInvoices.filter(invoice => {
-    const schedule = invoice.reminderSchedule || {};
-    const snoozed = Boolean(schedule.snoozeUntil && schedule.snoozeUntil > today);
-    const due = schedule.promisedDate || schedule.dueDate;
-    if (query && !`${invoice.reference} ${invoice.clientName}`.toLowerCase().includes(query)) return false;
+    const snoozed = isSnoozed(invoice);
+    if (query && !`${invoice.reference} ${invoice.clientName} ${invoice.orderReference || ''}`.toLowerCase().includes(query)) return false;
     if (filter === 'ready') return !snoozed;
-    if (filter === 'completed') return invoice.orderCompleted;
-    if (filter === 'overdue') return !snoozed && due && due < today;
+    if (filter === 'in-progress') return invoice.orderState === 'IN_PROGRESS';
+    if (filter === 'completed') return invoice.orderState === 'COMPLETED';
+    if (filter === 'overdue') return isOverdue(invoice);
     if (filter === 'snoozed') return snoozed;
     return true;
   });
   document.getElementById('remindersTableBody').innerHTML = invoices.length ? invoices.map(invoice => {
     const schedule = invoice.reminderSchedule || {};
+    const orderLabel = invoice.orderState === 'COMPLETED' ? 'Completed / delivered'
+      : invoice.orderState === 'IN_PROGRESS' ? escapeHtml(invoice.orderProductionStatus || 'In production')
+        : invoice.orderState === 'ARCHIVED' ? 'Order archived' : 'No production order';
     return `<tr>
       <td data-label="Invoice / client">${escapeHtml(invoice.reference)}<br>${escapeHtml(invoice.clientName)}</td>
-      <td data-label="Order">${invoice.orderCompleted ? 'Completed / issued for collection' : 'Open / no completed order'}</td>
+      <td data-label="Order">${invoice.orderReference ? `${escapeHtml(invoice.orderReference)}<br>` : ''}${orderLabel}</td>
       <td data-label="Total / paid">Total ${formatKshs(invoice.total)}<br>Paid ${formatKshs(invoice.amountPaid)}</td>
       <td data-label="Balance"><strong>${formatKshs(invoice.balance)}</strong></td>
       <td data-label="Dates">Due: ${escapeHtml(schedule.dueDate || 'Not set')}<br>Promised: ${escapeHtml(schedule.promisedDate || 'Not set')}<br>Snooze: ${escapeHtml(schedule.snoozeUntil || 'Not set')}</td>

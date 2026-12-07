@@ -687,6 +687,13 @@ function buildDocumentListContext(ss) {
   const orderRows = ordersSheet && ordersSheet.getLastRow() > 1
     ? ordersSheet.getDataRange().getValues()
     : [];
+  const deliveriesSheet = ss.getSheetByName('deliveries_log');
+  const deliveryRows = deliveriesSheet && deliveriesSheet.getLastRow() > 1
+    ? deliveriesSheet.getDataRange().getValues()
+    : [];
+  const deliveredOrderReferences = new Set(deliveryRows.slice(1)
+    .map(row => String(row[2] || '').trim())
+    .filter(Boolean));
   const orderByInvoice = new Map();
   for (let index = 1; index < orderRows.length; index++) {
     const values = orderRows[index];
@@ -701,7 +708,7 @@ function buildDocumentListContext(ss) {
       });
     }
   }
-  return { paidByInvoice, orderByInvoice, receiptRows, orderRows };
+  return { paidByInvoice, orderByInvoice, receiptRows, orderRows, deliveredOrderReferences };
 }
 
 function getInvoiceOrderRecord(ss, invoiceReference) {
@@ -964,7 +971,7 @@ function doPost(e) {
       : JSON.parse(e.postData.contents);
     const readOnlyActions = new Set([
       'calculate_cost', 'get_document_data', 'list_customers', 'list_documents',
-      'get_public_order_status', 'list_expenses', 'list_payment_sms',
+      'get_public_order_status', 'list_expenses', 'list_payment_sms', 'list_reminders',
       'login', 'restore_session', 'logout_session'
     ]);
     if (!readOnlyActions.has(String(postData.action || ''))) {
@@ -1574,15 +1581,62 @@ function doPost(e) {
       const history = getReminderHistory(ss);
       if (postData.action === 'list_reminders') {
         const schedules = new Map();
-        history.filter(entry => entry.event === 'SCHEDULE').forEach(entry => schedules.set(entry.invoiceReference, entry));
-        const invoices = listDocumentsFromSheet(ss, 'invoices_log', 'invoice').filter(invoice => invoice.balance > 0).map(invoice => {
-          const order = getInvoiceOrderRecord(ss, invoice.reference);
-          const completed = Boolean(order && (String(order.values[10]) === 'COMPLETED' || hasDeliveryForOrder(ss, order.values[1])));
-          const sent = history.filter(entry => entry.invoiceReference === invoice.reference && entry.event === 'SENT');
-          return { ...invoice, orderCompleted: completed, reminderSchedule: schedules.get(invoice.reference) || {},
-            lastReminderAt: sent.length ? sent[sent.length - 1].timestamp : '', reminderCount: sent.length };
+        const sentReminders = new Map();
+        history.forEach(entry => {
+          if (entry.event === 'SCHEDULE') {
+            schedules.set(entry.invoiceReference, entry);
+          } else if (entry.event === 'SENT') {
+            const sent = sentReminders.get(entry.invoiceReference) || { count: 0, lastReminderAt: '' };
+            sent.count++;
+            sent.lastReminderAt = entry.timestamp;
+            sentReminders.set(entry.invoiceReference, sent);
+          }
         });
-        invoices.sort((first, second) => Number(second.orderCompleted) - Number(first.orderCompleted) || new Date(first.timestamp) - new Date(second.timestamp));
+        const context = buildDocumentListContext(ss);
+        const invoices = listDocumentsFromSheet(ss, 'invoices_log', 'invoice', context)
+          .filter(invoice => invoice.balance > 0)
+          .map(invoice => {
+            const order = context.orderByInvoice.get(invoice.reference);
+            const orderStatus = String(order && order.values[10] || '').trim().toUpperCase();
+            const orderReference = String(order && order.values[1] || '').trim();
+            const orderCompleted = Boolean(order && (
+              orderStatus === 'COMPLETED' || context.deliveredOrderReferences.has(orderReference)
+            ));
+            const orderData = order ? documentResponse(order, 'order') : null;
+            const orderProductionStatus = orderData
+              ? getProductionStatus(
+                (orderData.items || []).filter(isProductionItem).map(item => {
+                  const stages = Array.isArray(item.productionStages) ? item.productionStages : [];
+                  const stageIndex = Number(item.productionStageIndex || 0);
+                  return {
+                    completed: item.printed === true,
+                    status: item.printed ? 'Completed' : stages[stageIndex] || 'In production'
+                  };
+                }),
+                orderStatus
+              )
+              : '';
+            const orderState = !order ? 'INVOICE_ONLY'
+              : orderStatus === 'ARCHIVED' ? 'ARCHIVED'
+                : orderCompleted ? 'COMPLETED' : 'IN_PROGRESS';
+            const sent = sentReminders.get(invoice.reference) || { count: 0, lastReminderAt: '' };
+            return {
+              ...invoice,
+              orderReference,
+              orderStatus,
+              orderProductionStatus,
+              orderState,
+              orderCompleted,
+              reminderSchedule: schedules.get(invoice.reference) || {},
+              lastReminderAt: sent.lastReminderAt,
+              reminderCount: sent.count
+            };
+          });
+        const stateOrder = { COMPLETED: 0, IN_PROGRESS: 1, ARCHIVED: 2, INVOICE_ONLY: 3 };
+        invoices.sort((first, second) =>
+          stateOrder[first.orderState] - stateOrder[second.orderState]
+          || new Date(first.timestamp) - new Date(second.timestamp)
+        );
         return ContentService.createTextOutput(JSON.stringify({ status: 'success', data: invoices, history })).setMimeType(ContentService.MimeType.JSON);
       }
       if (postData.action === 'confirm_reminder_sent') {
