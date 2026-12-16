@@ -881,6 +881,28 @@ function clearCatalogueCache() {
   CacheService.getScriptCache().remove(getCatalogueCacheKey());
 }
 
+function saveBookCoverThumbnail(dataUrl, title) {
+  const prefix = 'data:image/jpeg;base64,';
+  if (typeof dataUrl !== 'string' || dataUrl.indexOf(prefix) !== 0 || dataUrl.length > 400000) {
+    throw new Error('The PDF thumbnail is invalid or too large. Select a PDF page again.');
+  }
+  const imageBytes = Utilities.base64Decode(dataUrl.substring(prefix.length));
+  if (!imageBytes.length) throw new Error('The PDF thumbnail image is empty.');
+  const safeTitle = String(title || 'Book').replace(/[\\/:*?"<>|]/g, '-').substring(0, 100);
+  const imageFile = DriveApp.createFile(Utilities.newBlob(imageBytes, 'image/jpeg', 'Cavalry Book Cover - ' + safeTitle + '.jpg'));
+  try {
+    imageFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return imageFile.getUrl();
+  } catch (error) {
+    try {
+      imageFile.setTrashed(true);
+    } catch (cleanupError) {
+      console.error('Could not remove an inaccessible book thumbnail:', cleanupError);
+    }
+    throw new Error('The thumbnail was created, but Google Drive did not allow public viewing. Check the Drive sharing policy and try again.');
+  }
+}
+
 function doGet(e) {
   try {
     const cache = CacheService.getScriptCache();
@@ -1796,8 +1818,12 @@ function doPost(e) {
     const pages = Number(postData.pages);
     const colorPages = parseInt(postData.colorPages, 10) || 0;
     const sizeCode = String(postData.sizeCode || '1').trim();
+    const coverDataUrl = String(postData.coverDataUrl || '');
     if (!title || !Number.isInteger(pages) || pages < 1 || colorPages < 0 || colorPages > pages) {
       throw new Error('Enter a title, a valid page count, and colour pages no greater than total pages.');
+    }
+    if (coverDataUrl && !isValidStaffPassword(ss, postData.staffPassword)) {
+      throw new Error('Staff authorization is required to save a book thumbnail.');
     }
 
     // Check existing titles
@@ -1811,7 +1837,8 @@ function doPost(e) {
 
     const params = getParametersFromSheet(ss);
     const unitCost = computeUnitCost(pages, colorPages, sizeCode, params);
-    booksSheet.appendRow([title, author, pages, colorPages, sizeCode, unitCost, '']);
+    const coverUrl = coverDataUrl ? saveBookCoverThumbnail(coverDataUrl, title) : '';
+    booksSheet.appendRow([title, author, pages, colorPages, sizeCode, unitCost, coverUrl]);
     clearCatalogueCache();
 
     const codeKey = sizeCode.charAt(0);
@@ -1830,7 +1857,7 @@ function doPost(e) {
           colorPages: colorPages,
           sizeCode: sizeCode,
           sizeLabel: sizeLabel,
-          coverUrl: '',
+          coverUrl: coverUrl,
           unitCost: unitCost
         }
       }))

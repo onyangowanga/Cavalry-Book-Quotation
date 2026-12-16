@@ -525,6 +525,13 @@
         <label><span class="field-label">Book PDF (optional; detects page count automatically)</span>
           <input type="file" id="pdfUpload" accept="application/pdf" onchange="handlePdfUpload(this)">
         </label>
+        <section id="customCoverControls" class="custom-cover-controls" hidden>
+          <label><span class="field-label">Thumbnail source page</span>
+            <input id="customCoverPage" type="number" min="1" value="1" oninput="renderCustomBookCoverPage()">
+          </label>
+          <img id="customCoverPreview" class="custom-cover-preview" alt="Selected PDF page thumbnail preview" hidden>
+          <p id="customCoverStatus" class="custom-cover-status" role="status" aria-live="polite"></p>
+        </section>
         <label><span class="field-label">Book Title *</span><input type="text" id="customTitle" required></label>
         <label><span class="field-label">Author</span><input type="text" id="customAuthor" placeholder="Optional"></label>
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 10px;">
