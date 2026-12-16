@@ -881,6 +881,12 @@ function clearCatalogueCache() {
   CacheService.getScriptCache().remove(getCatalogueCacheKey());
 }
 
+function authorizeBookThumbnailDriveAccess() {
+  const driveName = DriveApp.getRootFolder().getName();
+  Logger.log('Google Drive access is available: ' + driveName);
+  return driveName;
+}
+
 function saveBookCoverThumbnail(dataUrl, title) {
   const prefix = 'data:image/jpeg;base64,';
   if (typeof dataUrl !== 'string' || dataUrl.indexOf(prefix) !== 0 || dataUrl.length > 400000) {
@@ -889,7 +895,12 @@ function saveBookCoverThumbnail(dataUrl, title) {
   const imageBytes = Utilities.base64Decode(dataUrl.substring(prefix.length));
   if (!imageBytes.length) throw new Error('The PDF thumbnail image is empty.');
   const safeTitle = String(title || 'Book').replace(/[\\/:*?"<>|]/g, '-').substring(0, 100);
-  const imageFile = DriveApp.createFile(Utilities.newBlob(imageBytes, 'image/jpeg', 'Cavalry Book Cover - ' + safeTitle + '.jpg'));
+  let imageFile;
+  try {
+    imageFile = DriveApp.createFile(Utilities.newBlob(imageBytes, 'image/jpeg', 'Cavalry Book Cover - ' + safeTitle + '.jpg'));
+  } catch (error) {
+    throw new Error('Google Drive access is not authorized. In the Apps Script editor, run authorizeBookThumbnailDriveAccess, approve the Drive permission, then update the web app deployment. Details: ' + String(error));
+  }
   try {
     imageFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     return imageFile.getUrl();
@@ -1799,6 +1810,26 @@ function doPost(e) {
 
       return ContentService
         .createTextOutput(JSON.stringify({ status: 'success', specialPrice: specialPrice }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (postData.action === 'update_book_cover') {
+      if (!isValidStaffPassword(ss, postData.staffPassword)) {
+        throw new Error('Staff authorization required.');
+      }
+      const booksSheet = ss.getSheetByName('books');
+      if (!booksSheet) throw new Error("Tab 'books' not found.");
+      const bookId = parseInt(postData.bookId, 10);
+      if (!Number.isInteger(bookId) || bookId < 1 || bookId >= booksSheet.getLastRow()) {
+        throw new Error('Invalid book ID.');
+      }
+      const title = String(booksSheet.getRange(bookId + 1, 1).getValue() || '').trim();
+      if (!title) throw new Error('The selected book no longer exists.');
+      const coverUrl = saveBookCoverThumbnail(String(postData.coverDataUrl || ''), title);
+      booksSheet.getRange(bookId + 1, 7).setValue(coverUrl);
+      clearCatalogueCache();
+      return ContentService
+        .createTextOutput(JSON.stringify({ status: 'success', coverUrl: coverUrl }))
         .setMimeType(ContentService.MimeType.JSON);
     }
 

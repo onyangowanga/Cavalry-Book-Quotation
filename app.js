@@ -13,7 +13,7 @@ const ADMIN_MUTATION_ACTIONS = new Set([
   'confirm_reminder_sent', 'convert_quote_to_invoice', 'delete_quotation', 'manage_admin_record',
   'link_payment_sms_to_invoice', 'mark_order_item_printed', 'schedule_reminder',
   'set_production_stages', 'start_invoice_production', 'update_document',
-  'update_order_delivery_date', 'update_payment_sms_status'
+  'update_book_cover', 'update_order_delivery_date', 'update_payment_sms_status'
 ]);
 
 // Central fetch wrapper: surfaces a clear message instead of a raw JSON-parse crash when the
@@ -34,7 +34,7 @@ async function postApi(payload) {
     const result = JSON.parse(text);
     const sessionToken = String(payload.staffPassword || staffPassword);
     if (result.status === 'success' && ADMIN_MUTATION_ACTIONS.has(payload.action) && sessionToken.startsWith('SESSION-')) {
-      const refreshCatalogue = payload.action === 'add_book'
+      const refreshCatalogue = payload.action === 'add_book' || payload.action === 'update_book_cover'
         || (payload.action === 'manage_admin_record' && payload.recordType === 'book');
       adminCacheInvalidation = adminCacheInvalidation.then(() => fetch(`${ADMIN_API_URL}/invalidate`, {
           method: 'POST',
@@ -182,6 +182,7 @@ let customBookQuoteDraft = null;
 let customBookPdf = null;
 let customBookCoverDataUrl = '';
 let customBookCoverRenderVersion = 0;
+let activeBookCoverEdit = null;
 let allExpenses = [];
 let expensesRequest = null;
 let paymentSmsEntries = [];
@@ -1717,6 +1718,13 @@ function setCatalogueView(view) {
 function openBookDetails(bookId) {
   const book = catalog.find(entry => entry.id === bookId);
   if (!book) return;
+  activeBookCoverEdit = null;
+  document.getElementById('bookCoverEditor').hidden = true;
+  document.querySelector('#bookDetailModal .detail-list').classList.remove('is-editing-cover');
+  document.getElementById('bookCoverPdfUpload').value = '';
+  document.getElementById('bookCoverPage').disabled = true;
+  document.getElementById('bookCoverPreview').hidden = true;
+  document.getElementById('saveBookCoverButton').disabled = true;
   document.getElementById('bookDetailTitle').textContent = book.title;
   document.getElementById('bookDetailAuthor').textContent = book.author || 'Cavalry Publishers';
   document.getElementById('bookDetailPages').textContent = `${book.pages} pages`;
@@ -1726,6 +1734,9 @@ function openBookDetails(bookId) {
   const editPriceButton = document.getElementById('bookDetailEditPrice');
   editPriceButton.style.display = isStaff ? 'inline' : 'none';
   editPriceButton.onclick = () => editSpecialPrice(book.id);
+  const editCoverButton = document.getElementById('bookDetailEditCoverButton');
+  editCoverButton.hidden = !isStaff;
+  editCoverButton.textContent = book.coverUrl ? 'Change cover thumbnail' : 'Add cover thumbnail';
   const deleteBookButton = document.getElementById('bookDetailDelete');
   deleteBookButton.hidden = !isStaff;
   deleteBookButton.onclick = () => deleteCatalogueBook(book.id);
@@ -1735,6 +1746,118 @@ function openBookDetails(bookId) {
   if (detailCover && !detailCover.classList.contains('cover-placeholder')) detailCover.classList.add('book-detail-cover');
   document.getElementById('bookDetailAdd').onclick = () => { addToCart(book.id); closeBookDetails(); };
   document.getElementById('bookDetailModal').style.display = 'flex';
+}
+
+function openBookCoverEditor() {
+  if (!isStaff) return;
+  const book = catalog.find(entry => entry.id === Number(activeBookCoverEdit?.bookId))
+    || catalog.find(entry => entry.title === document.getElementById('bookDetailTitle').textContent);
+  if (!book) return;
+  activeBookCoverEdit = { bookId: book.id, pdf: null, dataUrl: '', renderVersion: 0 };
+  document.getElementById('bookCoverPdfUpload').value = '';
+  document.getElementById('bookCoverPage').value = '1';
+  document.getElementById('bookCoverPage').disabled = true;
+  document.getElementById('bookCoverPreview').hidden = true;
+  document.getElementById('bookCoverStatus').textContent = 'Upload the book PDF, then choose which page to use as its thumbnail.';
+  document.getElementById('saveBookCoverButton').disabled = true;
+  document.getElementById('bookCoverEditor').hidden = false;
+  document.querySelector('#bookDetailModal .detail-list').classList.add('is-editing-cover');
+}
+
+async function handleBookCoverPdfUpload(input) {
+  if (!isStaff || !activeBookCoverEdit) return;
+  const file = input.files[0];
+  if (!file) return;
+  const edit = activeBookCoverEdit;
+  edit.renderVersion += 1;
+  edit.pdf = null;
+  edit.dataUrl = '';
+  document.getElementById('bookCoverPreview').hidden = true;
+  document.getElementById('saveBookCoverButton').disabled = true;
+  document.getElementById('bookCoverPage').disabled = true;
+  const status = document.getElementById('bookCoverStatus');
+  status.textContent = 'Reading PDF...';
+  try {
+    if (!window.pdfjsLib) throw new Error('PDF reader library is unavailable.');
+    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+    const pdf = await loadingTask.promise;
+    if (activeBookCoverEdit !== edit) return;
+    edit.pdf = pdf;
+    const pageInput = document.getElementById('bookCoverPage');
+    pageInput.min = '1';
+    pageInput.max = String(pdf.numPages);
+    pageInput.value = '1';
+    pageInput.disabled = false;
+    await renderBookCoverPage();
+  } catch (error) {
+    if (activeBookCoverEdit === edit) status.textContent = error.message || 'The PDF could not be read.';
+  }
+}
+
+async function renderBookCoverPage() {
+  const edit = activeBookCoverEdit;
+  if (!isStaff || !edit?.pdf) return;
+  const pageInput = document.getElementById('bookCoverPage');
+  const pageNumber = Number(pageInput.value);
+  const status = document.getElementById('bookCoverStatus');
+  const preview = document.getElementById('bookCoverPreview');
+  const renderVersion = ++edit.renderVersion;
+  edit.dataUrl = '';
+  preview.hidden = true;
+  document.getElementById('saveBookCoverButton').disabled = true;
+  if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > edit.pdf.numPages) {
+    status.textContent = `Choose a page from 1 to ${edit.pdf.numPages}.`;
+    return;
+  }
+  status.textContent = `Preparing thumbnail from page ${pageNumber}...`;
+  try {
+    const dataUrl = await renderPdfPageThumbnail(edit.pdf, pageNumber);
+    if (activeBookCoverEdit !== edit || renderVersion !== edit.renderVersion) return;
+    edit.dataUrl = dataUrl;
+    preview.src = dataUrl;
+    preview.hidden = false;
+    document.getElementById('saveBookCoverButton').disabled = false;
+    status.textContent = `Page ${pageNumber} preview. Save to replace this book's catalogue thumbnail.`;
+  } catch (error) {
+    if (activeBookCoverEdit === edit && renderVersion === edit.renderVersion) {
+      status.textContent = error.message || 'The selected PDF page could not be rendered.';
+    }
+  }
+}
+
+async function saveBookCover() {
+  const edit = activeBookCoverEdit;
+  if (!isStaff || !edit?.dataUrl) return;
+  const book = catalog.find(entry => entry.id === edit.bookId);
+  if (!book) {
+    document.getElementById('bookCoverStatus').textContent = 'This book is no longer in the catalogue. Refresh and try again.';
+    return;
+  }
+  const button = document.getElementById('saveBookCoverButton');
+  const status = document.getElementById('bookCoverStatus');
+  button.disabled = true;
+  status.textContent = 'Saving thumbnail...';
+  try {
+    const result = await postApi({
+      action: 'update_book_cover',
+      bookId: book.id,
+      coverDataUrl: edit.dataUrl,
+      staffPassword
+    });
+    if (result.status !== 'success' || !result.coverUrl) {
+      throw new Error(result.message || 'The thumbnail could not be saved.');
+    }
+    const updatedBook = { ...book, coverUrl: result.coverUrl };
+    const index = catalog.findIndex(entry => entry.id === book.id);
+    if (index >= 0) catalog[index] = updatedBook;
+    rawCatalog = catalog;
+    displayBooks(catalog);
+    openBookDetails(updatedBook.id);
+    document.getElementById('bookCoverStatus').textContent = 'Thumbnail saved to the catalogue.';
+  } catch (error) {
+    status.textContent = error.message || 'The thumbnail could not be saved.';
+    button.disabled = false;
+  }
 }
 
 async function deleteCatalogueBook(bookId) {
@@ -1767,7 +1890,11 @@ async function deleteCatalogueBook(bookId) {
   }
 }
 
-function closeBookDetails() { document.getElementById('bookDetailModal').style.display = 'none'; }
+function closeBookDetails() {
+  if (activeBookCoverEdit) activeBookCoverEdit.renderVersion += 1;
+  activeBookCoverEdit = null;
+  document.getElementById('bookDetailModal').style.display = 'none';
+}
 
 function sortCatalogue(books) {
   return [...books].sort((first, second) => String(first.title || '').localeCompare(String(second.title || ''), undefined, { sensitivity: 'base', numeric: true }));
@@ -3552,17 +3679,8 @@ async function renderCustomBookCoverPage() {
   }
   status.textContent = `Preparing thumbnail from page ${pageNumber}...`;
   try {
-    const page = await customBookPdf.getPage(pageNumber);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const scale = Math.min(1, 600 / Math.max(baseViewport.width, baseViewport.height));
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    const dataUrl = await renderPdfPageThumbnail(customBookPdf, pageNumber);
     if (renderVersion !== customBookCoverRenderVersion) return;
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
-    if (dataUrl.length > 400000) throw new Error('This page creates a thumbnail that is too large. Choose a simpler page.');
     customBookCoverDataUrl = dataUrl;
     preview.src = dataUrl;
     preview.hidden = false;
@@ -3571,6 +3689,20 @@ async function renderCustomBookCoverPage() {
     if (renderVersion !== customBookCoverRenderVersion) return;
     status.textContent = error.message || 'The selected PDF page could not be rendered.';
   }
+}
+
+async function renderPdfPageThumbnail(pdf, pageNumber) {
+  const page = await pdf.getPage(pageNumber);
+  const baseViewport = page.getViewport({ scale: 1 });
+  const scale = Math.min(1, 600 / Math.max(baseViewport.width, baseViewport.height));
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+  if (dataUrl.length > 400000) throw new Error('This page creates a thumbnail that is too large. Choose a simpler page.');
+  return dataUrl;
 }
 
 async function submitCustomBook() {
