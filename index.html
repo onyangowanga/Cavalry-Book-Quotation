@@ -15,7 +15,7 @@
       document.querySelector('link[rel="manifest"]').remove();
     }
   </script>
-  <title>Cavalry Publishers | Quote Builder</title>
+  <title>Cavalry Publishers | Book Printing</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -29,23 +29,20 @@
     <header class="topbar">
       <div class="brand">
         <img src="favicon/favicon.svg" alt="Cavalry Publishers">
-        <div class="eyebrow">Cavalry Publishers</div>
-        <!-- <div class="brand-copy">Print with purpose</div> -->
       </div>
       <div class="intro">
-        <!-- <div class="eyebrow">Cavalry Publishers</div> -->
-        <h2>Build a quote in a few clicks.</h2>
-        <p>Find your book, and get an instant quote on WhatsApp</p>
-        <button class="refresh-btn" id="staffLoginButton" onclick="openStaffLoginModal()" aria-label="Admin login"><span aria-hidden="true">🔒</span><span>Admin login</span></button>
-        <button class="refresh-btn" id="staffLogoutButton" onclick="logoutStaff()" style="display:none;" aria-label="Log out of staff mode"><span aria-hidden="true">🔓</span><span>Admin mode · Log out</span></button>
-        <button class="refresh-btn" id="installAppButton" type="button" onclick="installPWA()" hidden aria-label="Install Cavalry Publishers Quote Builder"><span aria-hidden="true">⬇</span><span>Install app</span></button>
-        <span id="installAppStatus" class="install-app-status" role="status" aria-live="polite"></span>
+        <h2>Cavalry Publishers</h2>
+        <p>For all your book printing services.</p>
+      </div>
+      <div class="topbar-auth">
+        <button class="refresh-btn staff-login-button" id="staffLoginButton" onclick="openStaffLoginModal()" aria-label="Staff login">Staff login</button>
+        <button class="refresh-btn staff-login-button" id="staffLogoutButton" onclick="logoutStaff()" style="display:none;" aria-label="Log out of staff mode">Log out</button>
       </div>
     </header>
 
     <nav class="app-tabs" role="tablist" aria-label="Quotation tools">
-      <button class="app-tab is-active" id="catalogueTabButton" role="tab" aria-selected="true" aria-controls="catalogueTabPanel" onclick="switchAppTab('catalogue')">Catalogue quote</button>
-      <button class="app-tab" id="massTabButton" role="tab" aria-selected="false" aria-controls="massTabPanel" onclick="switchAppTab('mass')">Mass printing</button>
+      <button class="app-tab is-active" id="catalogueTabButton" role="tab" aria-selected="true" aria-controls="catalogueTabPanel" onclick="switchAppTab('catalogue')">Book catalogue</button>
+      <button class="app-tab" id="massTabButton" role="tab" aria-selected="false" aria-controls="massTabPanel" onclick="switchAppTab('mass')">Other printing services</button>
       <button class="app-tab" id="offsetTabButton" role="tab" aria-selected="false" aria-controls="offsetTabPanel" onclick="switchAppTab('offset')" style="display:none;">Admin offset</button>
       <button class="app-tab" id="documentsTabButton" role="tab" aria-selected="false" aria-controls="documentsTabPanel" onclick="switchAppTab('documents')" style="display:none;">Admin dashboard</button>
       <button class="app-tab" id="productionTabButton" role="tab" aria-selected="false" aria-controls="productionTabPanel" onclick="switchAppTab('production')" style="display:none;">Production</button>
@@ -56,12 +53,22 @@
     <div id="catalogueTabPanel" class="tab-panel is-active" role="tabpanel" aria-labelledby="catalogueTabButton">
       <div class="content">
       <section class="catalog-panel">
-        <div class="catalog-toolbar">
-          <button class="custom-btn" onclick="openCustomModal()">+ Quote Other Book/ PDF</button>
+        <section class="catalog-search-section" aria-labelledby="bookSearchHeading">
+          <div class="catalog-search-heading">
+            <div class="eyebrow">Start your print quote</div>
+            <h2 id="bookSearchHeading">What book would you like us to print?</h2>
+            <p>Search by book title or author to find it in our catalogue.</p>
+          </div>
           <div class="search-wrap">
-            <input type="text" id="searchInput" name="catalogSearchQuery" list="bookTitlesList" placeholder="Search our catalogue..." oninput="filterCatalog()" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
+            <input type="search" id="searchInput" name="catalogSearchQuery" list="bookTitlesList" placeholder="Search by title or author..." aria-label="Search books by title or author" oninput="filterCatalog()" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
             <datalist id="bookTitlesList"></datalist>
           </div>
+          <div class="upload-book-prompt">
+            <div><strong>Can't find your book?</strong><span>Upload the PDF or enter the title and page count manually.</span></div>
+            <button type="button" class="custom-btn" onclick="openCustomModal()">Upload PDF for a quote</button>
+          </div>
+        </section>
+        <div class="catalog-toolbar">
           <datalist id="customerNamesList"></datalist>
           <div class="catalog-actions">
             <button class="refresh-btn" id="refreshCatalogButton" onclick="refreshCatalog()" aria-label="Refresh catalogue"><span class="refresh-icon" aria-hidden="true">⟳</span><span>Refresh catalogue</span></button>
@@ -69,12 +76,12 @@
           </div>
           <div class="catalog-count" id="catalogCount" aria-live="polite">Loading catalogue...</div>
         </div>
-        <details class="catalog-dropdown" open>
-          <summary>Books catalogue</summary>
+        <section class="books-catalogue" aria-labelledby="booksCatalogueHeading">
+          <div class="books-catalogue-heading"><h2 id="booksCatalogueHeading">Our book catalogue</h2><p>Select a book to add it to your quote.</p></div>
           <div id="catalogGrid" class="catalog-grid" aria-live="polite">
             <div class="loading"><div class="catalog-progress"><div class="progress-heading"><span>Loading catalogue</span><span class="progress-percent">0%</span></div><div class="progress-track" role="progressbar" aria-label="Loading catalogue" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill"></div></div><div class="progress-status">Connecting to the catalogue...</div></div></div>
           </div>
-        </details>
+        </section>
       </section>
 
       <aside class="quote-panel">
@@ -85,10 +92,6 @@
           </div>
         </div>
         <div class="quote-body">
-          <div class="quote-fields">
-            <label><span class="field-label">Your / Client Name</span><input id="clientName" type="text" list="customerNamesList" placeholder="e.g. Peter Nyongesa" autocomplete="off" onchange="applyCustomerAutofill('clientName', 'clientPhone', this.value)"></label>
-            <label><span class="field-label">Phone Number</span><input id="clientPhone" type="tel" placeholder="e.g. 0712 345 678"></label>
-          </div>
           <div id="cartItems" class="cart-items">
             <div class="empty-state">Add a book to begin your quote.</div>
           </div>
@@ -118,7 +121,7 @@
           </div>
           <div class="drawer-actions">
             <button class="continue-btn" onclick="closeCart()">Continue shopping</button>
-            <button class="checkout-btn" onclick="openInvoiceModal()">Proceed to checkout</button>
+            <button class="checkout-btn" onclick="openInvoiceModal()">Place your order</button>
           </div>
         </div>
       </aside>
@@ -406,15 +409,15 @@
     <div class="checkout-modal-card">
       <div class="modal-header">
         <div>
-          <div class="eyebrow">Checkout</div>
-          <h3 id="invoiceTitle">Prepare your invoice</h3>
+          <div class="eyebrow">Confirm your order</div>
+          <h3 id="invoiceTitle">Review your details</h3>
         </div>
-        <button class="modal-close-button" aria-label="Close invoice dialog" onclick="closeInvoiceModal()">&times;</button>
+        <button class="modal-close-button" aria-label="Close order confirmation" onclick="closeInvoiceModal()">&times;</button>
       </div>
-      <div class="checkout-reference-row"><span>Quotation reference</span><strong id="invoiceQuoteReference"></strong></div>
+      <p class="checkout-intro">Your order will be saved as awaiting payment. Production starts after payment is received.</p>
       <div class="quote-fields" style="margin-top:14px;">
-        <label><span class="field-label">Client name</span><input id="invoiceClientName" type="text" list="customerNamesList" placeholder="e.g. Peter Nyongesa" autocomplete="off" onchange="applyCustomerAutofill('invoiceClientName', 'invoiceClientPhone', this.value)"></label>
-        <label><span class="field-label">Phone number</span><input id="invoiceClientPhone" type="tel" placeholder="e.g. 0712 345 678"></label>
+        <label><span class="field-label">Your name</span><input id="invoiceClientName" type="text" list="customerNamesList" placeholder="e.g. Peter Nyongesa" autocomplete="name" required onchange="applyCustomerAutofill('invoiceClientName', 'invoiceClientPhone', this.value)"></label>
+        <label><span class="field-label">Phone number</span><input id="invoiceClientPhone" type="tel" placeholder="e.g. 0712 345 678" autocomplete="tel" required></label>
       </div>
       <div id="invoiceSummary" class="checkout-summary"></div>
       <label id="invoiceStartProductionRow" class="job-quote-production invoice-start-production" hidden><input id="invoiceStartProduction" type="checkbox"><span>Start production before payment (trusted client)</span></label>
@@ -426,9 +429,11 @@
       <div class="checkout-total-row"><span>Total payable</span><strong id="invoiceTotalPreview">Kshs. 0.00</strong></div>
       <p class="payment-hint">Invoice totals are rounded to the nearest whole shilling for M-Pesa.</p>
       <p id="invoiceModalStatus" class="checkout-status" role="status" aria-live="polite"></p>
+      <a id="orderTrackingLink" class="checkout-tracking-link" target="_blank" rel="noopener" hidden>Track your order status</a>
       <div class="checkout-modal-actions">
         <button class="continue-btn" type="button" onclick="closeInvoiceModal()">Cancel</button>
-        <button class="custom-btn" type="button" onclick="generateInvoiceFromModal()">Generate invoice</button>
+        <button class="custom-btn" id="confirmOrderButton" type="button" onclick="generateInvoiceFromModal()">Confirm details &amp; proceed to payment</button>
+        <button class="custom-btn" id="retryCustomerPaymentButton" type="button" onclick="retryCustomerPaymentLink()" hidden>Retry online payment</button>
       </div>
     </div>
   </div>
@@ -518,11 +523,12 @@
   <div id="customModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="customModalTitle">
     <div class="modal-card custom-modal-card">
       <div class="modal-header">
-        <h3 id="customModalTitle">Add Custom Book</h3>
+        <h3 id="customModalTitle">Quote a book not in the catalogue</h3>
         <button aria-label="Close custom book dialog" onclick="closeCustomModal()" style="border:0; background:none; font-size:1.4rem; cursor:pointer;">&times;</button>
       </div>
       <div class="modal-body">
-        <label><span class="field-label">Book PDF (optional; detects page count automatically)</span>
+        <p class="custom-book-help">PDF upload is optional. If you cannot upload it, enter the book title and total page count below.</p>
+        <label><span class="field-label">PDF (optional) — upload to detect the page count automatically</span>
           <input type="file" id="pdfUpload" accept="application/pdf" onchange="handlePdfUpload(this)">
         </label>
         <section id="customCoverControls" class="custom-cover-controls" hidden>
@@ -535,7 +541,7 @@
         <label><span class="field-label">Book Title *</span><input type="text" id="customTitle" required></label>
         <label><span class="field-label">Author</span><input type="text" id="customAuthor" placeholder="Optional"></label>
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-          <label><span class="field-label">Total Pages *</span><input type="number" id="customPages" min="1"></label>
+          <label><span class="field-label">Total Pages *</span><input type="number" id="customPages" min="1" required></label>
           <label><span class="field-label">Color Pages</span><input type="number" id="customColorPages" value="0" min="0"></label>
         </div>
         <label><span class="field-label">Page Size *</span>
@@ -559,6 +565,10 @@
 
   <div id="bookDetailModal" class="book-detail-modal" role="dialog" aria-modal="true" aria-labelledby="bookDetailTitle">
     <article class="book-detail-card"><div class="book-detail-top"><div><div class="eyebrow">Book details</div><h2 id="bookDetailTitle"></h2></div><button class="drawer-close" onclick="closeBookDetails()" aria-label="Close book details">&times;</button></div><div class="book-detail-content"><div id="bookDetailCover"></div><div class="detail-list"><div class="detail-row"><span class="field-label">Author</span><strong id="bookDetailAuthor"></strong></div><div class="detail-row"><span class="field-label">Pages</span><strong id="bookDetailPages"></strong></div><div class="detail-row"><span class="field-label">Colour pages</span><strong id="bookDetailColor"></strong></div><div class="detail-row"><span class="field-label">Page size</span><strong id="bookDetailSize"></strong></div><div class="detail-row"><span class="field-label">Unit price</span><strong id="bookDetailPrice"></strong></div><button type="button" class="link-btn" id="bookDetailEditPrice" style="display:none; text-align:left;">Set special price</button><button type="button" class="custom-btn" id="bookDetailEditCoverButton" onclick="openBookCoverEditor()" hidden>Add cover thumbnail</button><section id="bookCoverEditor" class="book-cover-editor" hidden><label><span class="field-label">Choose the book PDF</span><input id="bookCoverPdfUpload" type="file" accept="application/pdf" onchange="handleBookCoverPdfUpload(this)"></label><label><span class="field-label">Thumbnail source page</span><input id="bookCoverPage" type="number" min="1" value="1" oninput="renderBookCoverPage()" disabled></label><img id="bookCoverPreview" class="custom-cover-preview" alt="Selected PDF page thumbnail preview" hidden><p id="bookCoverStatus" class="custom-cover-status" role="status" aria-live="polite"></p><button id="saveBookCoverButton" type="button" class="custom-btn" onclick="saveBookCover()" disabled>Save thumbnail</button></section><button type="button" class="custom-btn" id="bookDetailDelete" hidden>Remove from catalogue</button><button class="custom-btn" id="bookDetailAdd">Add to quote</button></div></div></article>
+  </div>
+  <div id="bookCoverZoomModal" class="book-cover-zoom-modal" role="dialog" aria-modal="true" aria-label="Book cover preview" hidden onclick="if (event.target === this) closeBookCoverZoom()">
+    <button class="book-cover-zoom-close" type="button" aria-label="Close enlarged cover" onclick="closeBookCoverZoom()">&times;</button>
+    <img id="bookCoverZoomImage" alt="">
   </div>
 
   <section id="printQuote" class="print-quote" aria-label="Printable quotation">

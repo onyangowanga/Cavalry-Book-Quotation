@@ -10,6 +10,7 @@ const {
   getBearerToken,
   getMpesaPassword,
   getMpesaTimestamp,
+  isAwaitingPaymentOrder,
   isValidOrderTrackingToken,
   isValidPaymentLinkToken,
   normalizeKenyanPhone,
@@ -109,4 +110,11 @@ test('validates payment tokens and extracts callback metadata', () => {
       { Name: 'MpesaReceiptNumber', Value: 'QAB1234567' }
     ] }
   }), { Amount: 500, MpesaReceiptNumber: 'QAB1234567' });
+});
+
+test('public payment links are limited to orders awaiting payment', () => {
+  assert.equal(isAwaitingPaymentOrder({ orderStatus: 'AWAITING_PAYMENT' }), true);
+  assert.equal(isAwaitingPaymentOrder({ orderStatus: 'awaiting_payment' }), true);
+  assert.equal(isAwaitingPaymentOrder({ orderStatus: 'IN_PRODUCTION' }), false);
+  assert.equal(isAwaitingPaymentOrder({ status: 'PENDING' }), false);
 });

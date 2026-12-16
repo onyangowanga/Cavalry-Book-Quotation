@@ -1,5 +1,6 @@
 const API_URL = "https://script.google.com/macros/s/AKfycbx9xaPSdNyEa51Lws0iEBobfHrh4ZqAw4R5QO5YJi680D1B-S1HlRdrTxMi5QdXTccXEA/exec";
 const CATALOG_API_URL = "https://api.cavalrypublishers.co.ke/api/v1/catalog";
+const PUBLIC_API_URL = "https://api.cavalrypublishers.co.ke/api/v1";
 const ADMIN_API_URL = "https://api.cavalrypublishers.co.ke/api/v1/admin";
 const COMPANY_WHATSAPP = "254726953346"; // Replace with your primary business WhatsApp phone number
 const TILL_NUMBER = "5675635"; // Buy Goods till for manual payments
@@ -8,6 +9,7 @@ let preparedDocumentImage = null;
 let preparedDocumentImagePromise = Promise.resolve(null);
 let preparedDocumentImageKey = '';
 let pendingWhatsAppShare = null;
+let pendingCustomerInvoiceReference = '';
 const ADMIN_MUTATION_ACTIONS = new Set([
   'add_book', 'add_expense', 'advance_production_stage', 'complete_order', 'confirm_invoice_payment',
   'confirm_reminder_sent', 'convert_quote_to_invoice', 'delete_quotation', 'manage_admin_record',
@@ -190,7 +192,6 @@ let paymentSmsRequest = null;
 let linkingPaymentSmsId = '';
 let paymentSmsFilter = 'PENDING';
 let editingDocument = null;
-let deferredInstallPrompt = null;
 let reminderInvoices = [];
 let reminderHistory = [];
 let activeReminder = null;
@@ -220,7 +221,6 @@ if (IS_ADMIN_PORTAL) {
   document.querySelector('.intro h2').textContent = 'Admin workspace';
   document.querySelector('.intro p').textContent = 'Documents, payments and business operations.';
   document.getElementById('catalogueTabButton').textContent = 'Manage catalogue';
-  document.getElementById('installAppButton').hidden = true;
 }
 
 window.addEventListener('load', async () => {
@@ -233,16 +233,12 @@ window.addEventListener('load', async () => {
   const restored = await restoreStaffSession();
   if (IS_ADMIN_PORTAL && !restored) openStaffLoginModal();
   syncTopbarHeight();
-  updateInstallAvailability();
 });
 window.addEventListener('resize', syncTopbarHeight);
 
 function saveCartDraft() {
   try {
-    localStorage.setItem('cavalry-cart-v1', JSON.stringify({
-      items: cart, clientName: document.getElementById('clientName').value,
-      clientPhone: document.getElementById('clientPhone').value
-    }));
+    localStorage.setItem('cavalry-cart-v1', JSON.stringify({ items: cart }));
   } catch (error) { console.warn('Cart could not be saved on this device:', error); }
 }
 
@@ -251,8 +247,6 @@ function restoreCartDraft() {
     const draft = JSON.parse(localStorage.getItem('cavalry-cart-v1') || 'null');
     if (!draft) return;
     cart = Array.isArray(draft.items) ? draft.items.filter(item => item && Number(item.quantity) > 0).map(item => ({ ...item, pricePending: false })) : [];
-    document.getElementById('clientName').value = draft.clientName || '';
-    document.getElementById('clientPhone').value = draft.clientPhone || '';
   } catch (error) { console.warn('Saved cart could not be restored:', error); }
 }
 
@@ -285,64 +279,6 @@ async function restoreStaffSession() {
     console.warn('Staff session requires an online connection to restore:', error);
     return false;
   }
-}
-
-document.getElementById('clientName').addEventListener('input', saveCartDraft);
-document.getElementById('clientPhone').addEventListener('input', saveCartDraft);
-
-window.addEventListener('beforeinstallprompt', event => {
-  event.preventDefault();
-  deferredInstallPrompt = event;
-  const button = document.getElementById('installAppButton');
-  if (button && !isAppInstalled()) button.hidden = false;
-});
-
-window.addEventListener('appinstalled', () => {
-  deferredInstallPrompt = null;
-  rememberPWAInstalled();
-  const button = document.getElementById('installAppButton');
-  if (button) button.hidden = true;
-  document.getElementById('installAppStatus').textContent = 'App installed.';
-});
-
-function rememberPWAInstalled() {
-  try { localStorage.setItem('cavalry-pwa-installed', 'true'); } catch (error) {}
-}
-
-function isAppInstalled() {
-  let installedInBrowser = false;
-  try { installedInBrowser = localStorage.getItem('cavalry-pwa-installed') === 'true'; } catch (error) {}
-  return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true || installedInBrowser;
-}
-
-function updateInstallAvailability() {
-  const button = document.getElementById('installAppButton');
-  const status = document.getElementById('installAppStatus');
-  if (!button) return;
-  button.hidden = isAppInstalled();
-  if (!isAppInstalled() && (!window.isSecureContext || location.protocol === 'file:')) {
-    status.textContent = 'Install requires the hosted HTTPS site or localhost; a file opened directly from your PC cannot be installed as a PWA.';
-  }
-}
-
-async function installPWA() {
-  const status = document.getElementById('installAppStatus');
-  if (isAppInstalled()) {
-    status.textContent = 'App is already installed.';
-    return;
-  }
-  if (!deferredInstallPrompt) {
-    status.textContent = !window.isSecureContext || location.protocol === 'file:'
-      ? 'Install requires the hosted HTTPS site or localhost; a file opened directly from your PC cannot be installed as a PWA.'
-      : 'In Edge or Chrome, open the browser menu and choose Install this site as an app. If unavailable, check that the site is hosted on HTTPS and refresh.';
-    return;
-  }
-  deferredInstallPrompt.prompt();
-  const choice = await deferredInstallPrompt.userChoice;
-  if (choice.outcome === 'accepted') rememberPWAInstalled();
-  status.textContent = choice.outcome === 'accepted' ? 'Installing app…' : 'Installation cancelled.';
-  if (choice.outcome === 'accepted') document.getElementById('installAppButton').hidden = true;
-  deferredInstallPrompt = null;
 }
 
 // Keeps the fixed header's real height in sync so page content never sits underneath it.
@@ -1741,11 +1677,28 @@ function openBookDetails(bookId) {
   deleteBookButton.hidden = !isStaff;
   deleteBookButton.onclick = () => deleteCatalogueBook(book.id);
   const cover = document.getElementById('bookDetailCover');
-  cover.innerHTML = book.coverUrl ? `<img class="book-detail-cover" src="${formatDriveUrl(book.coverUrl)}" alt="${escapeHtml(book.title)} cover" onerror="this.replaceWith(createPlaceholder(this.alt.replace(/ cover$/, '')))" />` : createPlaceholderMarkup(book.title);
-  const detailCover = cover.firstElementChild;
-  if (detailCover && !detailCover.classList.contains('cover-placeholder')) detailCover.classList.add('book-detail-cover');
+  cover.innerHTML = book.coverUrl
+    ? `<button class="book-cover-preview" type="button" onclick="openBookCoverZoom()" aria-label="Enlarge ${escapeHtml(book.title)} cover" title="Click to enlarge cover"><img class="book-detail-cover" src="${formatDriveUrl(book.coverUrl)}" alt="${escapeHtml(book.title)} cover" onerror="this.closest('button').replaceWith(createPlaceholder(this.alt.replace(/ cover$/, '')))" /></button>`
+    : createPlaceholderMarkup(book.title);
   document.getElementById('bookDetailAdd').onclick = () => { addToCart(book.id); closeBookDetails(); };
   document.getElementById('bookDetailModal').style.display = 'flex';
+}
+
+function openBookCoverZoom() {
+  const cover = document.querySelector('#bookDetailCover .book-cover-preview img');
+  if (!cover || !cover.src) return;
+  const modal = document.getElementById('bookCoverZoomModal');
+  const image = document.getElementById('bookCoverZoomImage');
+  image.src = cover.src;
+  image.alt = cover.alt;
+  modal.hidden = false;
+  modal.querySelector('.book-cover-zoom-close').focus();
+}
+
+function closeBookCoverZoom() {
+  const modal = document.getElementById('bookCoverZoomModal');
+  modal.hidden = true;
+  document.getElementById('bookCoverZoomImage').removeAttribute('src');
 }
 
 function openBookCoverEditor() {
@@ -2006,13 +1959,13 @@ function closeCart() {
   document.getElementById('drawerBackdrop').classList.remove('is-visible');
   document.getElementById('cartFab').setAttribute('aria-expanded', 'false');
 }
-function getCurrentOrderSnapshot() {
+function getCurrentOrderSnapshot(clientName = '', clientPhone = '') {
   const discount = getDiscountValue();
   const subtotal = cart.reduce((sum, item) => sum + (getUnitPrice(item) * item.quantity), 0);
   const totals = computeOrderTotals(subtotal, discount);
   return {
-    clientName: document.getElementById('clientName').value.trim() || 'Valued Client',
-    clientPhone: document.getElementById('clientPhone').value.trim(),
+    clientName: String(clientName || '').trim() || 'Valued Client',
+    clientPhone: String(clientPhone || '').trim(),
     items: cart.map(item => ({
       title: item.title,
       quantity: item.quantity,
@@ -2041,18 +1994,18 @@ function renderDocumentItemsSummary(containerId, items) {
 // different quotation than the one actually shown to the user.
 let quotationRequestPromise = null;
 
-function ensureQuotationDocument() {
+function ensureQuotationDocument(clientName = '', clientPhone = '') {
   if (quotationRequestPromise) return quotationRequestPromise;
-  quotationRequestPromise = ensureQuotationDocumentInternal().finally(() => { quotationRequestPromise = null; });
+  quotationRequestPromise = ensureQuotationDocumentInternal(clientName, clientPhone).finally(() => { quotationRequestPromise = null; });
   return quotationRequestPromise;
 }
 
-async function ensureQuotationDocumentInternal() {
+async function ensureQuotationDocumentInternal(clientName, clientPhone) {
   if (!cart.length) {
     alert('Add at least one book to your quote first.');
     return null;
   }
-  const order = getCurrentOrderSnapshot();
+  const order = getCurrentOrderSnapshot(clientName, clientPhone);
   // Client name/phone are excluded on purpose: editing them after a quotation was created (or was
   // shared) must not spawn a second, disconnected quotation reference for the exact same cart.
   const signature = JSON.stringify({ items: order.items, subtotal: order.subtotal, discount: order.discount, total: order.total });
@@ -2076,20 +2029,12 @@ async function ensureQuotationDocumentInternal() {
     currentQuotationReference = result.reference;
     quotationSignature = signature;
     currentDocument = { ...order, type: 'quotation', reference: result.reference, status: 'ACTIVE' };
-    syncInvoiceModalReference();
     return currentDocument;
   } catch (error) {
     console.error('Quotation creation failed:', error);
     alert('The quotation could not be saved. Please check your connection and try again.');
     return null;
   }
-}
-
-// Keeps the invoice modal's visible reference honest if a quotation gets (re)created while it's open.
-function syncInvoiceModalReference() {
-  const field = document.getElementById('invoiceQuoteReference');
-  const modal = document.getElementById('invoiceModal');
-  if (field && modal && modal.style.display === 'flex') field.textContent = currentQuotationReference;
 }
 
 async function shareCartQuotationWhatsApp() {
@@ -2116,7 +2061,7 @@ async function downloadCartQuotationJpeg() {
 function calculateInvoicePreviewTotal() {
   const delivery = Math.max(0, Number(document.getElementById('invoiceDeliveryCost').value) || 0);
   const otherAmount = Math.max(0, Number(document.getElementById('invoiceOtherChargeAmount').value) || 0);
-  const baseTotal = currentDocument ? Number(currentDocument.total || 0) : 0;
+  const baseTotal = cart.length ? Number(getCurrentOrderSnapshot().total || 0) : Number(currentDocument?.total || 0);
   return Math.round(baseTotal + delivery + otherAmount);
 }
 
@@ -2125,22 +2070,29 @@ function updateInvoicePreviewTotal() {
 }
 
 async function openInvoiceModal() {
+  if (pendingCustomerInvoiceReference) {
+    document.getElementById('invoiceModal').style.display = 'flex';
+    return;
+  }
+  if (!cart.length) {
+    alert('Add at least one book to your order first.');
+    return;
+  }
   closeCart();
-  const doc = await ensureQuotationDocument();
-  if (!doc) return;
-  // The quotation is now the source of truth for this order; empty the cart so nothing can
-  // spawn a second, disconnected quotation before the invoice is generated.
-  cart = [];
-  renderCart();
-  document.getElementById('invoiceQuoteReference').textContent = doc.reference;
-  document.getElementById('invoiceClientName').value = doc.clientName;
-  document.getElementById('invoiceClientPhone').value = doc.clientPhone;
-  renderDocumentItemsSummary('invoiceSummary', doc.items);
+  const order = getCurrentOrderSnapshot();
+  document.getElementById('invoiceClientName').value = '';
+  document.getElementById('invoiceClientPhone').value = '';
+  renderDocumentItemsSummary('invoiceSummary', order.items);
   document.getElementById('invoiceDeliveryCost').value = '';
   document.getElementById('invoiceOtherChargeLabel').value = '';
   document.getElementById('invoiceOtherChargeAmount').value = '';
   document.getElementById('invoiceStartProductionRow').hidden = !isStaff;
   document.getElementById('invoiceStartProduction').checked = false;
+  document.getElementById('orderTrackingLink').hidden = true;
+  document.getElementById('retryCustomerPaymentButton').hidden = true;
+  document.getElementById('confirmOrderButton').hidden = false;
+  document.getElementById('confirmOrderButton').disabled = false;
+  document.getElementById('confirmOrderButton').textContent = 'Confirm details & proceed to payment';
   updateInvoicePreviewTotal();
   document.getElementById('invoiceModalStatus').textContent = '';
   document.getElementById('invoiceModalStatus').className = 'checkout-status';
@@ -2155,43 +2107,109 @@ function setInvoiceModalStatus(message, type) {
   status.className = `checkout-status${type ? ` is-${type}` : ''}`;
 }
 
-// Quotation -> Invoice. The quotation is marked converted server-side to block duplicate invoices.
+// Confirms the cart, then creates the invoice/order and starts the secure payment flow.
 async function generateInvoiceFromModal() {
-  if (!currentQuotationReference) return;
-  const clientName = document.getElementById('invoiceClientName').value.trim() || 'Valued Client';
+  if (!cart.length) return;
+  const clientName = document.getElementById('invoiceClientName').value.trim();
   const clientPhone = document.getElementById('invoiceClientPhone').value.trim();
+  if (!clientName || !clientPhone) {
+    setInvoiceModalStatus('Enter your name and phone number to continue.', 'error');
+    (!clientName ? document.getElementById('invoiceClientName') : document.getElementById('invoiceClientPhone')).focus();
+    return;
+  }
   const deliveryCost = Math.max(0, Number(document.getElementById('invoiceDeliveryCost').value) || 0);
   const otherLabel = document.getElementById('invoiceOtherChargeLabel').value.trim();
   const otherAmount = Math.max(0, Number(document.getElementById('invoiceOtherChargeAmount').value) || 0);
   const startProduction = isStaff && document.getElementById('invoiceStartProduction').checked;
+  const confirmButton = document.getElementById('confirmOrderButton');
   const extraCharges = [];
   if (deliveryCost > 0) extraCharges.push({ label: 'Delivery / shipping cost', amount: deliveryCost });
   if (otherAmount > 0) extraCharges.push({ label: otherLabel || 'Additional charge', amount: otherAmount });
 
-  setInvoiceModalStatus('Generating your invoice...', '');
+  confirmButton.disabled = true;
+  confirmButton.textContent = 'Creating your order...';
+  setInvoiceModalStatus('Saving your order details...', '');
   try {
-    const result = await requestInvoiceConversion(currentQuotationReference, clientName, clientPhone, extraCharges, startProduction);
+    const quotation = await ensureQuotationDocument(clientName, clientPhone);
+    if (!quotation) throw new Error('Your quotation could not be saved. Please try again.');
+    const result = await requestInvoiceConversion(quotation.reference, clientName, clientPhone, extraCharges, startProduction, true);
     if (result.status !== 'success') throw new Error(result.message || 'The invoice could not be generated.');
     currentDocument = result.data;
     currentDocument.type = 'invoice';
     currentDocument.reference = result.reference;
     currentDocument.trackingUrl = result.trackingUrl || currentDocument.trackingUrl;
     currentDocument.expectedDeliveryDate = result.expectedDeliveryDate || currentDocument.expectedDeliveryDate;
+    currentDocument.orderReference = result.orderReference || '';
+    currentDocument.orderStatus = result.orderStatus || (startProduction ? 'IN_PRODUCTION' : 'AWAITING_PAYMENT');
     // The quotation this invoice came from is now converted; force a fresh one for any future order.
     currentQuotationReference = '';
     quotationSignature = '';
     cart = [];
     renderCart();
-    closeInvoiceModal();
-    openDocumentPreview();
+    pendingCustomerInvoiceReference = result.reference;
+    const trackingLink = document.getElementById('orderTrackingLink');
+    if (currentDocument.trackingUrl) {
+      trackingLink.href = currentDocument.trackingUrl;
+      trackingLink.hidden = false;
+    }
+    const checkoutMessage = currentDocument.orderStatus === 'AWAITING_PAYMENT'
+      ? 'saved and awaiting payment'
+      : 'saved';
+    setInvoiceModalStatus(`Order ${currentDocument.orderReference || ''} ${checkoutMessage}. Opening secure M-Pesa checkout...`, 'success');
+    const paymentLink = await createCustomerPaymentLink(result.reference);
+    window.location.assign(paymentLink.url);
   } catch (error) {
-    console.error('Invoice generation failed:', error);
-    setInvoiceModalStatus(error.message || 'The invoice could not be generated. Please try again.', 'error');
+    console.error('Order checkout failed:', error);
+    if (pendingCustomerInvoiceReference) {
+      confirmButton.hidden = true;
+      document.getElementById('retryCustomerPaymentButton').hidden = false;
+      setInvoiceModalStatus(`Your order is saved, but online payment could not be opened. ${error.message || 'Please retry.'}`, 'error');
+    } else {
+      confirmButton.disabled = false;
+      confirmButton.textContent = 'Confirm details & proceed to payment';
+      setInvoiceModalStatus(error.message || 'Your order could not be saved. Please try again.', 'error');
+    }
+  } finally {
+    if (!pendingCustomerInvoiceReference) confirmButton.disabled = false;
   }
 }
 
-async function requestInvoiceConversion(quotationReference, clientName, clientPhone, extraCharges, startProduction = false) {
-  return postApi({ action: 'convert_quote_to_invoice', quotationReference, clientName, clientPhone, extraCharges, startProduction });
+async function requestInvoiceConversion(quotationReference, clientName, clientPhone, extraCharges, startProduction = false, createOrder = false) {
+  return postApi({ action: 'convert_quote_to_invoice', quotationReference, clientName, clientPhone, extraCharges, startProduction, createOrder });
+}
+
+async function createCustomerPaymentLink(invoiceReference) {
+  if (isStaff && staffPassword.startsWith('SESSION-')) {
+    return createInvoicePaymentLink(invoiceReference);
+  }
+  const trackingTokenMatch = String(currentDocument && currentDocument.trackingUrl || '').match(/#([a-f0-9]{32}|[a-f0-9]{64})$/);
+  if (!trackingTokenMatch) throw new Error('The order tracking link is missing. Please contact Cavalry Publishers for help.');
+  const response = await fetch(`${PUBLIC_API_URL}/mpesa/payment-link`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ invoiceReference, trackingToken: trackingTokenMatch[1] }),
+    signal: AbortSignal.timeout(20000)
+  });
+  const result = await response.json();
+  if (!response.ok || result.status !== 'success' || !result.data?.url) {
+    throw new Error(result.message || 'The secure payment link could not be created.');
+  }
+  return result.data;
+}
+
+async function retryCustomerPaymentLink() {
+  if (!pendingCustomerInvoiceReference) return;
+  const button = document.getElementById('retryCustomerPaymentButton');
+  button.disabled = true;
+  setInvoiceModalStatus('Preparing your secure M-Pesa checkout...', '');
+  try {
+    const paymentLink = await createCustomerPaymentLink(pendingCustomerInvoiceReference);
+    window.location.assign(paymentLink.url);
+  } catch (error) {
+    setInvoiceModalStatus(`Your order is saved. ${error.message || 'Please retry online payment.'}`, 'error');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function openPaymentModal() {
@@ -2204,7 +2222,7 @@ function openPaymentModal() {
   const paymentAmount = document.getElementById('paymentAmount');
   paymentAmount.value = balance.toFixed(2);
   paymentAmount.max = balance.toFixed(2);
-  document.getElementById('paymentMpesaPhone').value = document.getElementById('clientPhone').value.trim();
+  document.getElementById('paymentMpesaPhone').value = String(currentDocument.clientPhone || '').trim();
   document.getElementById('paymentPaybillCode').value = '';
   document.querySelector('input[name="invoicePaymentMethod"][value="mpesa"]').checked = true;
   toggleInvoicePaymentFields();
@@ -2275,9 +2293,7 @@ async function submitInvoicePaymentFromModal() {
 }
 
 function focusCheckout() {
-  openCart();
-  document.querySelector('.quote-panel').scrollTo({ top: 0, behavior: 'smooth' });
-  document.getElementById('clientName').focus();
+  openInvoiceModal();
 }
 
 const COMPANY_LOGO_URL = 'https://lh3.googleusercontent.com/d/1F2xjo6EPzhSGZMFRrP8IAaMWXe_o7xKG=s1000';
@@ -3383,8 +3399,7 @@ function renderCart() {
 function printQuotation() {
   if (!cart.length) { alert('Add at least one book to your quote first.'); return; }
 
-  const client = document.getElementById('clientName').value.trim() || 'Valued Client';
-  const phone = document.getElementById('clientPhone').value.trim();
+  const { clientName: client, clientPhone: phone } = getCurrentOrderSnapshot();
   const discount = getDiscountValue();
   const subtotal = cart.reduce((sum, item) => sum + (getUnitPrice(item) * item.quantity), 0);
   const { total, minimumApplied } = computeOrderTotals(subtotal, discount);
@@ -3479,8 +3494,7 @@ async function downloadQuotation(format) {
 }
 
 function printQuotationContent() {
-  const client = document.getElementById('clientName').value.trim() || 'Valued Client';
-  const phone = document.getElementById('clientPhone').value.trim();
+  const { clientName: client, clientPhone: phone } = getCurrentOrderSnapshot();
   const discount = getDiscountValue();
   const subtotal = cart.reduce((sum, item) => sum + (getUnitPrice(item) * item.quantity), 0);
   const { total, minimumApplied } = computeOrderTotals(subtotal, discount);
@@ -3504,8 +3518,7 @@ function printQuotationContent() {
 function shareOnWhatsApp() {
   if (!cart.length) { alert('Add at least one book to your quote first.'); return; }
   
-  const client = document.getElementById('clientName').value.trim() || 'Valued Client';
-  const phoneInput = document.getElementById('clientPhone').value.trim();
+  const { clientName: client, clientPhone: phoneInput } = getCurrentOrderSnapshot();
   const discount = getDiscountValue();
   
   const subtotal = cart.reduce((sum, item) => sum + (getUnitPrice(item) * item.quantity), 0);
@@ -3617,6 +3630,10 @@ document.getElementById('bookDetailModal').addEventListener('click', event => {
   if (event.target.id === 'bookDetailModal') closeBookDetails();
 });
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !document.getElementById('bookCoverZoomModal').hidden) {
+    closeBookCoverZoom();
+    return;
+  }
   if (event.key === 'Escape') closeCustomModal();
   if (event.key === 'Escape') closeStaffLoginModal();
   if (event.key === 'Escape') closeInvoiceModal();

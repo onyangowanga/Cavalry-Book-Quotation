@@ -504,6 +504,10 @@ function buildPaymentLinkUrl(baseUrl, token) {
   return `${baseUrl}/admin/payment.html#${token}`;
 }
 
+function isAwaitingPaymentOrder(invoice) {
+  return String(invoice && invoice.orderStatus || '').trim().toUpperCase() === 'AWAITING_PAYMENT';
+}
+
 async function createPaymentLink(invoiceReference, session) {
   getMpesaConfig();
   const reference = String(invoiceReference || '').trim();
@@ -524,6 +528,30 @@ async function createPaymentLink(invoiceReference, session) {
     url: buildPaymentLinkUrl(MPESA_PUBLIC_BASE_URL, token),
     invoiceReference: reference,
     balance: invoice.balance
+  };
+}
+
+async function createCustomerPaymentLink(invoiceReference, trackingToken) {
+  getMpesaConfig();
+  const reference = String(invoiceReference || '').trim();
+  const token = String(trackingToken || '').trim();
+  if (!reference || reference.length > 100) throw paymentError('A valid invoice reference is required.', 400);
+  if (!isValidOrderTrackingToken(token)) throw paymentError('A valid order tracking token is required.', 400);
+  const orderResult = await getPublicOrderStatus(token, true);
+  const order = orderResult.data;
+  if (!order || order.invoiceReference !== reference) {
+    throw paymentError('This tracking link is not connected to the invoice.', 404);
+  }
+  if (!isAwaitingPaymentOrder(order)) {
+    throw paymentError('This order is not awaiting payment.', 409);
+  }
+  if (!order.paymentUrl || Number(order.balance) <= 0) {
+    throw paymentError('This order has no remaining balance to pay.', 409);
+  }
+  return {
+    url: order.paymentUrl,
+    invoiceReference: reference,
+    balance: Number(order.balance)
   };
 }
 
@@ -905,6 +933,19 @@ async function handleRequest(request, response) {
   }
 
   const requestUrl = new URL(request.url, 'http://localhost');
+  if (request.method === 'POST' && requestUrl.pathname === '/api/v1/mpesa/payment-link') {
+    try {
+      const body = await readJsonBody(request);
+      const data = await createCustomerPaymentLink(body.invoiceReference, body.trackingToken);
+      sendJson(response, 200, { status: 'success', data }, origin);
+    } catch (error) {
+      const statusCode = error.statusCode || 503;
+      if (statusCode >= 500) console.error('Customer M-Pesa payment link creation failed:', error.message);
+      sendJson(response, statusCode, { status: 'error', message: error.message }, origin);
+    }
+    return;
+  }
+
   if (request.method === 'POST' && requestUrl.pathname === '/api/v1/admin/mpesa/payment-link') {
     const session = await getAdminSession(request);
     if (!session) {
@@ -1240,6 +1281,7 @@ module.exports = {
   getBearerToken,
   getMpesaPassword,
   getMpesaTimestamp,
+  isAwaitingPaymentOrder,
   isValidOrderTrackingToken,
   isValidPaymentLinkToken,
   normalizeKenyanPhone,

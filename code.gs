@@ -233,6 +233,7 @@ function parseOrderDate(value) {
 }
 
 function getProductionStatus(productionItems, orderStatus) {
+  if (String(orderStatus || '').toUpperCase() === 'AWAITING_PAYMENT') return 'Awaiting payment';
   if (String(orderStatus || '').toUpperCase() === 'COMPLETED'
     || (productionItems.length && productionItems.every(item => item.completed))) {
     return 'Ready for collection';
@@ -311,7 +312,8 @@ function getPublicOrderStatus(ss, trackingToken) {
   if (String(order.status || '').toUpperCase() === 'ARCHIVED') {
     return { status: 'error', message: 'This order is no longer available. Contact Cavalry Publishers for an update.' };
   }
-  const expectedDeliveryDate = getOrderExpectedDeliveryDate(orderRecord);
+  const awaitingPayment = String(order.status || '').toUpperCase() === 'AWAITING_PAYMENT';
+  const expectedDeliveryDate = awaitingPayment ? '' : getOrderExpectedDeliveryDate(orderRecord);
   let invoiceReference = String(order.parentReference || '').trim();
   let invoiceRecord = findDocument(ss, 'invoices_log', invoiceReference);
   if (!invoiceRecord) {
@@ -325,7 +327,7 @@ function getPublicOrderStatus(ss, trackingToken) {
   const productionItems = (order.items || []).filter(isProductionItem).map(item => {
     const stages = Array.isArray(item.productionStages) ? item.productionStages : [];
     const stageIndex = Number(item.productionStageIndex || 0);
-    const stage = item.printed ? 'Completed' : stages[stageIndex] || 'In production';
+    const stage = awaitingPayment ? 'Awaiting payment' : item.printed ? 'Completed' : stages[stageIndex] || 'In production';
     return {
       title: String(item.title || item.name || 'Order item'),
       quantity: Math.max(1, Number(item.quantity) || 1),
@@ -531,19 +533,31 @@ function recordInvoicePayment(ss, postData) {
   let orderReference = '';
   let trackingUrl = '';
   let expectedDeliveryDate = '';
-  if (productionItems.length && !previousOrderStatus) {
+  const existingOrder = getInvoiceOrderRecord(ss, invoiceData.reference);
+  if (productionItems.length && !existingOrder) {
     orderReference = createDocumentReference('ORD');
     const orderSheet = getDocumentSheet(ss, 'orders_log');
     orderSheet.appendRow(documentRecord({ ...invoiceData, items: invoiceData.items }, orderReference, receiptReference, 'IN_PRODUCTION', postData.paymentMethod, postData.paymentReference));
     const orderRecord = findDocument(ss, 'orders_log', orderReference);
     trackingUrl = getOrderTrackingUrl(ensureOrderTrackingToken(orderRecord));
     expectedDeliveryDate = ensureOrderExpectedDeliveryDate(orderRecord);
-  } else if (productionItems.length) {
-    const existingOrder = getInvoiceOrderRecord(ss, invoiceData.reference);
-    if (existingOrder) {
-      orderReference = String(existingOrder.values[1] || '');
-      trackingUrl = getOrderTrackingUrl(ensureOrderTrackingToken(existingOrder));
-      expectedDeliveryDate = ensureOrderExpectedDeliveryDate(existingOrder);
+  } else if (existingOrder) {
+    orderReference = String(existingOrder.values[1] || '');
+    let orderStatus = String(existingOrder.values[10] || '').toUpperCase();
+    let orderStartedFromPayment = false;
+    if (orderStatus === 'AWAITING_PAYMENT') {
+      existingOrder.sheet.getRange(existingOrder.rowNumber, 11).setValue('IN_PRODUCTION');
+      existingOrder.sheet.getRange(existingOrder.rowNumber, 12).setValue(postData.paymentMethod || '');
+      existingOrder.sheet.getRange(existingOrder.rowNumber, 13).setValue(postData.paymentReference || '');
+      existingOrder.values[10] = 'IN_PRODUCTION';
+      orderStatus = 'IN_PRODUCTION';
+      orderStartedFromPayment = true;
+    }
+    trackingUrl = getOrderTrackingUrl(ensureOrderTrackingToken(existingOrder));
+    if (productionItems.length && orderStatus === 'IN_PRODUCTION') {
+      expectedDeliveryDate = orderStartedFromPayment
+        ? setOrderExpectedDeliveryDate(existingOrder, formatOrderDate(addWorkingDays(new Date(), 3)))
+        : ensureOrderExpectedDeliveryDate(existingOrder);
     }
   }
   SpreadsheetApp.flush();
@@ -1373,18 +1387,20 @@ function doPost(e) {
       let orderReference = '';
       let trackingUrl = '';
       let expectedDeliveryDate = '';
-      if (postData.startProduction === true && items.some(isProductionItem)) {
+      let orderStatus = '';
+      if ((postData.createOrder === true || postData.startProduction === true) && items.some(isProductionItem)) {
         orderReference = createDocumentReference('ORD');
         const invoiceData = documentResponse(findDocument(ss, 'invoices_log', invoiceReference), 'invoice');
         const orderSheet = getDocumentSheet(ss, 'orders_log');
-        orderSheet.appendRow(documentRecord(invoiceData, orderReference, invoiceReference, 'IN_PRODUCTION', '', ''));
+        orderStatus = postData.startProduction === true ? 'IN_PRODUCTION' : 'AWAITING_PAYMENT';
+        orderSheet.appendRow(documentRecord(invoiceData, orderReference, invoiceReference, orderStatus, '', ''));
         const orderRecord = findDocument(ss, 'orders_log', orderReference);
         trackingUrl = getOrderTrackingUrl(ensureOrderTrackingToken(orderRecord));
-        expectedDeliveryDate = ensureOrderExpectedDeliveryDate(orderRecord);
+        if (orderStatus === 'IN_PRODUCTION') expectedDeliveryDate = ensureOrderExpectedDeliveryDate(orderRecord);
       }
 
       return ContentService
-        .createTextOutput(JSON.stringify({ status: 'success', documentType: 'invoice', reference: invoiceReference, orderReference, trackingUrl, expectedDeliveryDate, data: withInvoicePaymentTotals(ss, documentResponse(findDocument(ss, 'invoices_log', invoiceReference), 'invoice')) }))
+        .createTextOutput(JSON.stringify({ status: 'success', documentType: 'invoice', reference: invoiceReference, orderReference, orderStatus, trackingUrl, expectedDeliveryDate, data: withInvoicePaymentTotals(ss, documentResponse(findDocument(ss, 'invoices_log', invoiceReference), 'invoice')) }))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -1749,7 +1765,12 @@ function doPost(e) {
         const record = findDocument(ss, source[0], reference);
         if (record) {
           let data = documentResponse(record, source[1]);
-          if (source[1] === 'invoice') data = withInvoicePaymentTotals(ss, data);
+          if (source[1] === 'invoice') {
+            data = withInvoicePaymentTotals(ss, data);
+            const orderRecord = getInvoiceOrderRecord(ss, data.reference);
+            data.orderReference = orderRecord ? String(orderRecord.values[1] || '') : '';
+            data.orderStatus = orderRecord ? String(orderRecord.values[10] || '') : '';
+          }
           return ContentService
             .createTextOutput(JSON.stringify({ status: 'success', data }))
             .setMimeType(ContentService.MimeType.JSON);
