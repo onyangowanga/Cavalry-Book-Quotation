@@ -1699,7 +1699,7 @@ function displayBooks(books) {
           <div class="book-price">Kshs. ${Number(book.unitCost).toFixed(2)}</div>
           ${book.hasSpecialPrice ? '<span class="custom-price-tag">Special price</span>' : ''}
         </div>
-        ${isStaff ? `<button type="button" class="link-btn" onclick="event.stopPropagation(); editSpecialPrice(${book.id})">${book.hasSpecialPrice ? 'Edit special price' : 'Set special price'}</button><button type="button" class="link-btn catalogue-delete-btn" onclick="event.stopPropagation(); deleteCatalogueBook(${book.id})">Remove from catalogue</button>` : ''}
+        ${isStaff ? `<button type="button" class="link-btn catalogue-delete-btn" onclick="event.stopPropagation(); deleteCatalogueBook(${book.id})">Remove from catalogue</button>` : ''}
         <button class="add-btn" onclick="event.stopPropagation(); addToCart(${book.id})">Add to quote</button>
       </div>
     </article>

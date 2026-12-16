@@ -899,7 +899,7 @@ function saveBookCoverThumbnail(dataUrl, title) {
   try {
     imageFile = DriveApp.createFile(Utilities.newBlob(imageBytes, 'image/jpeg', 'Cavalry Book Cover - ' + safeTitle + '.jpg'));
   } catch (error) {
-    throw new Error('Google Drive access is not authorized. In the Apps Script editor, run authorizeBookThumbnailDriveAccess, approve the Drive permission, then update the web app deployment. Details: ' + String(error));
+    throw new Error('The deployed web app cannot access Google Drive. In the same Apps Script project, add https://www.googleapis.com/auth/drive to appsscript.json oauthScopes if scopes are listed, run authorizeBookThumbnailDriveAccess and approve access, then deploy a new version with Execute as set to Me. Details: ' + String(error));
   }
   try {
     imageFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
